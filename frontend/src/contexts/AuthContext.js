@@ -29,21 +29,29 @@ export function AuthProvider({ children }) {
 
   const verifyToken = async () => {
     try {
-      const response = await api.get('/user/profile');
-      setUser(response.user);
+      const data = await api.get('/auth/verify');
+      setUser(data.user);
     } catch (error) {
       console.error('Token verification failed:', error);
-      localStorage.removeItem('token');
-      delete api.defaults.headers.common['Authorization'];
+      // Force logout on token failure
+      forceLogout();
     } finally {
       setLoading(false);
     }
   };
 
+  const forceLogout = () => {
+    localStorage.removeItem('token');
+    delete api.defaults.headers.common['Authorization'];
+    setUser(null);
+    // Force page reload to clear any cached state
+    window.location.href = '/login';
+  };
+
   const login = async (email, password) => {
     try {
-      const response = await api.post('/auth/login', { email, password });
-      const { access_token, user: userData } = response;
+      const data = await api.post('/auth/login', { email, password });
+      const { access_token, user: userData } = data;
       
       localStorage.setItem('token', access_token);
       api.defaults.headers.common['Authorization'] = `Bearer ${access_token}`;
@@ -51,17 +59,18 @@ export function AuthProvider({ children }) {
       setUser(userData);
       return { success: true };
     } catch (error) {
+      console.error('Login error:', error);
       return { 
         success: false, 
-        error: error.response?.data?.error || 'Login failed' 
+        error: error.response?.data?.error || error.message || 'Login failed' 
       };
     }
   };
 
   const register = async (userData) => {
     try {
-      const response = await api.post('/auth/register', userData);
-      const { access_token, user: newUser } = response;
+      const data = await api.post('/auth/register', userData);
+      const { access_token, user: newUser } = data;
       
       localStorage.setItem('token', access_token);
       api.defaults.headers.common['Authorization'] = `Bearer ${access_token}`;
@@ -69,9 +78,10 @@ export function AuthProvider({ children }) {
       setUser(newUser);
       return { success: true };
     } catch (error) {
+      console.error('Registration error:', error);
       return { 
         success: false, 
-        error: error.response?.data?.error || 'Registration failed' 
+        error: error.response?.data?.error || error.message || 'Registration failed' 
       };
     }
   };
@@ -91,6 +101,7 @@ export function AuthProvider({ children }) {
     login,
     register,
     logout,
+    forceLogout,
     updateUser,
     loading
   };

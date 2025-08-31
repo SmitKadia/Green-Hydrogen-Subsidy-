@@ -119,8 +119,8 @@ function Register() {
       const result = await register(userData);
       
       if (result.success) {
-        toast.success('Registration successful! Please complete your KYC.');
-        navigate('/kyc');
+        toast.success('Registration successful! You can now apply for subsidies.');
+        navigate('/dashboard');
       } else {
         toast.error(result.error);
       }

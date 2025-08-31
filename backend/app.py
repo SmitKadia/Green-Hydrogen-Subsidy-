@@ -82,66 +82,7 @@ def check_duplicate_kyc(aadhaar, pan, phone, email):
     })
     return existing_user is not None
 
-def check_address_based_duplicate(user_id, subsidy_type, location, installation_date):
-    """Check for duplicate applications based on address and time period"""
-    try:
-        # Get the user's address from KYC
-        user = db.users.find_one({'_id': ObjectId(user_id)})
-        if not user or not user.get('address'):
-            return False, "User address not found"
-        
-        user_address = user.get('address', '').lower()
-        location_lower = location.lower()
-        
-        # Check if there's significant address overlap (same area/street)
-        address_similarity = calculate_address_similarity(user_address, location_lower)
-        
-        if address_similarity > 0.7:  # 70% similarity threshold
-            # Check for existing subsidies in the same area
-            existing_subsidies = db.subsidies.find({
-                'user_id': ObjectId(user_id),
-                'subsidy_type': subsidy_type,
-                'status': {'$in': ['approved', 'pending']}
-            })
-            
-            for subsidy in existing_subsidies:
-                subsidy_location = subsidy.get('form_data', {}).get('location', '').lower()
-                subsidy_install_date = subsidy.get('form_data', {}).get('installation_date')
-                
-                if subsidy_install_date:
-                    # Check if within contract period (2-3 years)
-                    install_date = datetime.strptime(subsidy_install_date, '%Y-%m-%d')
-                    current_date = datetime.now()
-                    days_diff = (current_date - install_date).days
-                    
-                    # Contract period: 2 years for most subsidies, 3 years for waste-to-energy
-                    contract_period = 1095 if subsidy_type == 'waste_to_energy' else 730
-                    
-                    if days_diff < contract_period:
-                        return True, f"Duplicate application detected: You already have an active {subsidy_type.replace('_', ' ').title()} subsidy at a similar location. Contract period ends in {contract_period - days_diff} days."
-        
-        return False, "No duplicate detected"
-        
-    except Exception as e:
-        return False, f"Address validation error: {str(e)}"
 
-def calculate_address_similarity(addr1, addr2):
-    """Calculate similarity between two addresses"""
-    try:
-        # Simple word-based similarity
-        words1 = set(addr1.split())
-        words2 = set(addr2.split())
-        
-        if not words1 or not words2:
-            return 0
-        
-        intersection = words1.intersection(words2)
-        union = words1.union(words2)
-        
-        return len(intersection) / len(union)
-        
-    except Exception as e:
-        return 0
 
 def validate_eligibility(user_id, scheme_type):
     """Validate user eligibility for subsidy scheme"""
@@ -340,104 +281,7 @@ def submit_kyc():
         return jsonify({'error': str(e)}), 500
 
 # Subsidy application routes
-@app.route('/api/subsidy/apply', methods=['POST'])
-@jwt_required()
-def apply_subsidy():
-    """Apply for subsidy with automated validation"""
-    try:
-        current_user_id = get_jwt_identity()
-        data = request.get_json()
-        
-        # Extract subsidy data
-        subsidy_type = data.get('subsidy_type')
-        form_data = data.get('form_data', {})
-        documents = data.get('documents', {})
-        
-        if not subsidy_type or not form_data:
-            return jsonify({'error': 'Missing required fields'}), 400
-        
-        # Add user_id to form data for validation
-        form_data['user_id'] = current_user_id
-        
-        # Check if user KYC is verified
-        user = db.users.find_one({'_id': ObjectId(current_user_id)})
-        if not user or user.get('kyc_status') != 'verified':
-            return jsonify({'error': 'KYC must be verified before applying for subsidy'}), 400
-        
-        # Check if user has already applied for this subsidy type
-        existing_subsidy = db.subsidies.find_one({
-            'user_id': ObjectId(current_user_id),
-            'subsidy_type': subsidy_type,
-            'status': {'$in': ['pending', 'approved']}
-        })
-        
-        if existing_subsidy:
-            return jsonify({'error': 'You have already applied for this subsidy type'}), 400
-        
-        # Check for address-based duplicates
-        location = form_data.get('location', '')
-        installation_date = form_data.get('installation_date', '')
-        
-        if location and installation_date:
-            is_duplicate, duplicate_message = check_address_based_duplicate(
-                current_user_id, subsidy_type, location, installation_date
-            )
-            
-            if is_duplicate:
-                return jsonify({'error': duplicate_message}), 400
-        
-        # AUTOMATED VALIDATION SYSTEM
-        validation_result = validate_subsidy_application(subsidy_type, form_data, documents)
-        
-        if not validation_result['is_valid']:
-            return jsonify({
-                'error': 'Application validation failed',
-                'validation_errors': validation_result['errors'],
-                'validation_score': validation_result['validation_score'],
-                'status': 'rejected'
-            }), 400
-        
-        # Create subsidy application with validation results
-        subsidy_data = {
-            'user_id': ObjectId(current_user_id),
-            'subsidy_type': subsidy_type,
-            'form_data': form_data,
-            'documents': documents,
-            'status': validation_result['approval_status'],
-            'subsidy_amount': validation_result['subsidy_amount'],
-            'validation_score': validation_result['validation_score'],
-            'calculation_details': validation_result.get('calculation_details', {}),
-            'applied_date': datetime.now(),
-            'verification_method': 'fully_automated',
-            'validation_timestamp': datetime.now()
-        }
-        
-        result = db.subsidies.insert_one(subsidy_data)
-        
-        # Prepare response based on approval status
-        if validation_result['approval_status'] == 'approved':
-            response_message = '🎉 Congratulations! Your subsidy application has been APPROVED automatically!'
-            response_status = 'approved'
-        elif validation_result['approval_status'] == 'pending_review':
-            response_message = '⏳ Your application is under review. Additional verification may be required.'
-            response_status = 'pending_review'
-        else:
-            response_message = '❌ Your application was rejected during automated validation.'
-            response_status = 'rejected'
-        
-        return jsonify({
-            'message': response_message,
-            'application_id': str(result.inserted_id),
-            'status': response_status,
-            'subsidy_amount': validation_result['subsidy_amount'],
-            'validation_score': validation_result['validation_score'],
-            'verification_method': 'fully_automated',
-            'calculation_details': validation_result.get('calculation_details', {}),
-            'next_steps': get_next_steps(response_status)
-        }), 201
-        
-    except Exception as e:
-        return jsonify({'error': str(e)}), 500
+
 
 def get_next_steps(status):
     """Get next steps based on application status"""
@@ -720,19 +564,16 @@ def apply_hydrogen_plant_subsidy():
             'project_cost': data.get('project_cost'),
             'installation_date': data.get('installation_date'),
             'purpose': data.get('purpose'),
-            'location': data.get('location'),
-            'technical_specifications': data.get('technical_specifications'),
-            'environmental_impact': data.get('environmental_impact'),
-            'legal_clearances': data.get('legal_clearances')
+            'location': data.get('location')
         }
         
         # Add user_id for validation
         form_data['user_id'] = current_user_id
         
-        # Check KYC status
+        # Get user information
         user = db.users.find_one({'_id': ObjectId(current_user_id)})
-        if not user or user.get('kyc_status') != 'verified':
-            return jsonify({'error': 'KYC must be verified before applying for subsidy'}), 400
+        if not user:
+            return jsonify({'error': 'User not found'}), 400
         
         # Check for existing applications
         existing_subsidy = db.subsidies.find_one({
@@ -744,48 +585,24 @@ def apply_hydrogen_plant_subsidy():
         if existing_subsidy:
             return jsonify({'error': 'You have already applied for Hydrogen Plant subsidy'}), 400
         
-        # AUTOMATED VALIDATION
-        validation_result = validate_subsidy_application('hydrogen_plant', form_data, {})
-        
-        if not validation_result['is_valid']:
-            return jsonify({
-                'error': 'Application validation failed',
-                'validation_errors': validation_result['errors'],
-                'validation_score': validation_result['validation_score'],
-                'status': 'rejected'
-            }), 400
-        
-        # Create application
+        # Create application directly - no complex validation
         subsidy_data = {
             'user_id': ObjectId(current_user_id),
             'subsidy_type': 'hydrogen_plant',
             'form_data': form_data,
-            'status': validation_result['approval_status'],
-            'subsidy_amount': validation_result['subsidy_amount'],
-            'validation_score': validation_result['validation_score'],
-            'calculation_details': validation_result.get('calculation_details', {}),
+            'status': 'pending',
             'applied_date': datetime.now(),
-            'verification_method': 'fully_automated'
+            'verification_method': 'manual_review'
         }
         
         result = db.subsidies.insert_one(subsidy_data)
         
-        # Response based on status
-        if validation_result['approval_status'] == 'approved':
-            message = '🎉 Hydrogen Plant subsidy APPROVED automatically!'
-        elif validation_result['approval_status'] == 'pending_review':
-            message = '⏳ Application under review'
-        else:
-            message = '❌ Application rejected'
-        
+        # Simple success response
         return jsonify({
-            'message': message,
+            'success': True,
+            'message': '🎉 Hydrogen Plant subsidy application submitted successfully!',
             'application_id': str(result.inserted_id),
-            'status': validation_result['approval_status'],
-            'subsidy_amount': validation_result['subsidy_amount'],
-            'validation_score': validation_result['validation_score'],
-            'calculation_details': validation_result.get('calculation_details', {}),
-            'verification_method': 'fully_automated'
+            'status': 'pending'
         }), 201
         
     except Exception as e:
@@ -802,24 +619,21 @@ def apply_solar_energy_subsidy():
         # Extract form data
         form_data = {
             'system_type': data.get('system_type'),
-            'capacity': data.get('capacity'),
+            'capacity_kw': data.get('capacity_kw'),
             'installation_date': data.get('installation_date'),
-            'location': data.get('location'),
-            'technology': data.get('technology'),
-            'cost': data.get('cost'),
-            'purpose': data.get('purpose'),
-            'technical_specifications': data.get('technical_specifications'),
-            'environmental_impact': data.get('environmental_impact'),
-            'legal_clearances': data.get('legal_clearances')
+            'location_type': data.get('location_type'),
+            'technology_type': data.get('technology_type'),
+            'estimated_cost': data.get('estimated_cost'),
+            'purpose': data.get('purpose')
         }
         
         # Add user_id for validation
         form_data['user_id'] = current_user_id
         
-        # Check KYC status
+        # Get user information
         user = db.users.find_one({'_id': ObjectId(current_user_id)})
-        if not user or user.get('kyc_status') != 'verified':
-            return jsonify({'error': 'KYC must be verified before applying for subsidy'}), 400
+        if not user:
+            return jsonify({'error': 'User not found'}), 400
         
         # Check for existing applications
         existing_subsidy = db.subsidies.find_one({
@@ -831,48 +645,24 @@ def apply_solar_energy_subsidy():
         if existing_subsidy:
             return jsonify({'error': 'You have already applied for Solar Energy subsidy'}), 400
         
-        # AUTOMATED VALIDATION
-        validation_result = validate_subsidy_application('solar_energy', form_data, {})
-        
-        if not validation_result['is_valid']:
-            return jsonify({
-                'error': 'Application validation failed',
-                'validation_errors': validation_result['errors'],
-                'validation_score': validation_result['validation_score'],
-                'status': 'rejected'
-            }), 400
-        
-        # Create application
+        # Create application directly - no complex validation
         subsidy_data = {
             'user_id': ObjectId(current_user_id),
             'subsidy_type': 'solar_energy',
             'form_data': form_data,
-            'status': validation_result['approval_status'],
-            'subsidy_amount': validation_result['subsidy_amount'],
-            'validation_score': validation_result['validation_score'],
-            'calculation_details': validation_result.get('calculation_details', {}),
+            'status': 'pending',
             'applied_date': datetime.now(),
-            'verification_method': 'fully_automated'
+            'verification_method': 'manual_review'
         }
         
         result = db.subsidies.insert_one(subsidy_data)
         
-        # Response based on status
-        if validation_result['approval_status'] == 'approved':
-            message = '🎉 Solar Energy subsidy APPROVED automatically!'
-        elif validation_result['approval_status'] == 'pending_review':
-            message = '⏳ Application under review'
-        else:
-            message = '❌ Application rejected'
-        
+        # Simple success response
         return jsonify({
-            'message': message,
+            'success': True,
+            'message': '🎉 Solar Energy subsidy application submitted successfully!',
             'application_id': str(result.inserted_id),
-            'status': validation_result['approval_status'],
-            'subsidy_amount': validation_result['subsidy_amount'],
-            'validation_score': validation_result['validation_score'],
-            'calculation_details': validation_result.get('calculation_details', {}),
-            'verification_method': 'fully_automated'
+            'status': 'pending'
         }), 201
         
     except Exception as e:
@@ -891,22 +681,19 @@ def apply_ev_charging_subsidy():
             'charger_type': data.get('charger_type'),
             'power_rating': data.get('power_rating'),
             'installation_date': data.get('installation_date'),
-            'location': data.get('location'),
+            'location_type': data.get('location_type'),
             'connector_type': data.get('connector_type'),
-            'cost': data.get('cost'),
-            'purpose': data.get('purpose'),
-            'technical_specifications': data.get('technical_specifications'),
-            'environmental_impact': data.get('environmental_impact'),
-            'legal_clearances': data.get('legal_clearances')
+            'estimated_cost': data.get('estimated_cost'),
+            'purpose': data.get('purpose')
         }
         
         # Add user_id for validation
         form_data['user_id'] = current_user_id
         
-        # Check KYC status
+        # Get user information
         user = db.users.find_one({'_id': ObjectId(current_user_id)})
-        if not user or user.get('kyc_status') != 'verified':
-            return jsonify({'error': 'KYC must be verified before applying for subsidy'}), 400
+        if not user:
+            return jsonify({'error': 'User not found'}), 400
         
         # Check for existing applications
         existing_subsidy = db.subsidies.find_one({
@@ -918,48 +705,24 @@ def apply_ev_charging_subsidy():
         if existing_subsidy:
             return jsonify({'error': 'You have already applied for EV Charging subsidy'}), 400
         
-        # AUTOMATED VALIDATION
-        validation_result = validate_subsidy_application('ev_charging', form_data, {})
-        
-        if not validation_result['is_valid']:
-            return jsonify({
-                'error': 'Application validation failed',
-                'validation_errors': validation_result['errors'],
-                'validation_score': validation_result['validation_score'],
-                'status': 'rejected'
-            }), 400
-        
-        # Create application
+        # Create application directly - no complex validation
         subsidy_data = {
             'user_id': ObjectId(current_user_id),
             'subsidy_type': 'ev_charging',
             'form_data': form_data,
-            'status': validation_result['approval_status'],
-            'subsidy_amount': validation_result['subsidy_amount'],
-            'validation_score': validation_result['validation_score'],
-            'calculation_details': validation_result.get('calculation_details', {}),
+            'status': 'pending',
             'applied_date': datetime.now(),
-            'verification_method': 'fully_automated'
+            'verification_method': 'manual_review'
         }
         
         result = db.subsidies.insert_one(subsidy_data)
         
-        # Response based on status
-        if validation_result['approval_status'] == 'approved':
-            message = '🎉 EV Charging subsidy APPROVED automatically!'
-        elif validation_result['approval_status'] == 'pending_review':
-            message = '⏳ Application under review'
-        else:
-            message = '❌ Application rejected'
-        
+        # Simple success response
         return jsonify({
-            'message': message,
+            'success': True,
+            'message': '🎉 EV Charging subsidy application submitted successfully!',
             'application_id': str(result.inserted_id),
-            'status': validation_result['approval_status'],
-            'subsidy_amount': validation_result['subsidy_amount'],
-            'validation_score': validation_result['validation_score'],
-            'calculation_details': validation_result.get('calculation_details', {}),
-            'verification_method': 'fully_automated'
+            'status': 'pending'
         }), 201
         
     except Exception as e:
@@ -980,20 +743,17 @@ def apply_waste_to_energy_subsidy():
             'installation_date': data.get('installation_date'),
             'waste_type': data.get('waste_type'),
             'energy_output': data.get('energy_output'),
-            'cost': data.get('cost'),
-            'purpose': data.get('purpose'),
-            'technical_specifications': data.get('technical_specifications'),
-            'environmental_impact': data.get('environmental_impact'),
-            'legal_clearances': data.get('legal_clearances')
+            'estimated_cost': data.get('estimated_cost'),
+            'purpose': data.get('purpose')
         }
         
         # Add user_id for validation
         form_data['user_id'] = current_user_id
         
-        # Check KYC status
+        # Get user information
         user = db.users.find_one({'_id': ObjectId(current_user_id)})
-        if not user or user.get('kyc_status') != 'verified':
-            return jsonify({'error': 'KYC must be verified before applying for subsidy'}), 400
+        if not user:
+            return jsonify({'error': 'User not found'}), 400
         
         # Check for existing applications
         existing_subsidy = db.subsidies.find_one({
@@ -1005,48 +765,24 @@ def apply_waste_to_energy_subsidy():
         if existing_subsidy:
             return jsonify({'error': 'You have already applied for Waste to Energy subsidy'}), 400
         
-        # AUTOMATED VALIDATION
-        validation_result = validate_subsidy_application('waste_to_energy', form_data, {})
-        
-        if not validation_result['is_valid']:
-            return jsonify({
-                'error': 'Application validation failed',
-                'validation_errors': validation_result['errors'],
-                'validation_score': validation_result['validation_score'],
-                'status': 'rejected'
-            }), 400
-        
-        # Create application
+        # Create application directly - no complex validation
         subsidy_data = {
             'user_id': ObjectId(current_user_id),
             'subsidy_type': 'waste_to_energy',
             'form_data': form_data,
-            'status': validation_result['approval_status'],
-            'subsidy_amount': validation_result['subsidy_amount'],
-            'validation_score': validation_result['validation_score'],
-            'calculation_details': validation_result.get('calculation_details', {}),
+            'status': 'pending',
             'applied_date': datetime.now(),
-            'verification_method': 'fully_automated'
+            'verification_method': 'manual_review'
         }
         
         result = db.subsidies.insert_one(subsidy_data)
         
-        # Response based on status
-        if validation_result['approval_status'] == 'approved':
-            message = '🎉 Waste to Energy subsidy APPROVED automatically!'
-        elif validation_result['approval_status'] == 'pending_review':
-            message = '⏳ Application under review'
-        else:
-            message = '❌ Application rejected'
-        
+        # Simple success response
         return jsonify({
-            'message': message,
+            'success': True,
+            'message': '🎉 Waste to Energy subsidy application submitted successfully!',
             'application_id': str(result.inserted_id),
-            'status': validation_result['approval_status'],
-            'subsidy_amount': validation_result['subsidy_amount'],
-            'validation_score': validation_result['validation_score'],
-            'calculation_details': validation_result.get('calculation_details', {}),
-            'verification_method': 'fully_automated'
+            'status': 'pending'
         }), 201
         
     except Exception as e:
@@ -2206,7 +1942,7 @@ def calculate_validation_score(form_score, document_score, fraud_score, eligibil
             (eligibility_score * weights['eligibility'])
         )
         
-        return round(total_score, 2)
+        return round(total_score, 0)
         
     except Exception as e:
         return 0
@@ -3247,6 +2983,552 @@ def not_found(error):
 @app.errorhandler(500)
 def internal_error(error):
     return jsonify({'error': 'Internal server error'}), 500
+
+# Certification Database Schema (Govt Master Table)
+def init_certification_db():
+    """Initialize certification database with sample government certificates"""
+    try:
+        # Create certifications collection if it doesn't exist
+        if 'certifications' not in db.list_collection_names():
+            db.create_collection('certifications')
+            
+        # Create indexes for efficient lookups
+        db.certifications.create_index([("cert_id", 1)], unique=True)
+        db.certifications.create_index([("issued_to_id", 1)])
+        db.certifications.create_index([("cert_type", 1)])
+        db.certifications.create_index([("status", 1)])
+        
+        # Insert sample government certificates for testing
+        sample_certificates = [
+            {
+                "cert_id": "POL0012024001",
+                "cert_type": "Pollution NOC",
+                "issued_to_name": "Green Energy Solutions Ltd",
+                "issued_to_id": "CIN123456789",
+                "plant_location": "Plot 45, Industrial Zone, Mumbai, Maharashtra",
+                "valid_from": "2024-01-15",
+                "valid_till": "2029-01-15",
+                "issuing_authority": "Maharashtra Pollution Control Board",
+                "status": "Valid",
+                "digital_signature_hash": "sha256_hash_12345"
+            },
+            {
+                "cert_id": "FAC0022024001",
+                "cert_type": "Factory License",
+                "issued_to_name": "Solar Power Industries",
+                "issued_to_id": "GSTIN27ABCD1234567Z",
+                "plant_location": "Survey No. 123, Industrial Area, Pune, Maharashtra",
+                "valid_from": "2024-02-01",
+                "valid_till": "2029-02-01",
+                "issuing_authority": "Directorate of Industrial Safety and Health",
+                "status": "Valid",
+                "digital_signature_hash": "sha256_hash_67890"
+            },
+            {
+                "cert_id": "MSME0032024001",
+                "cert_type": "MSME Certificate",
+                "issued_to_name": "EcoTech Manufacturing",
+                "issued_to_id": "PANABCD1234E",
+                "plant_location": "Unit 5, Industrial Estate, Nagpur, Maharashtra",
+                "valid_from": "2024-03-01",
+                "valid_till": "2027-03-01",
+                "issuing_authority": "Ministry of MSME",
+                "status": "Valid",
+                "digital_signature_hash": "sha256_hash_11111"
+            },
+            {
+                "cert_id": "GST0042024001",
+                "cert_type": "GST Registration",
+                "issued_to_name": "Renewable Energy Corp",
+                "issued_to_id": "GSTIN27EFGH9876543Z",
+                "plant_location": "Industrial Plot 78, Aurangabad, Maharashtra",
+                "valid_from": "2024-01-01",
+                "valid_till": None,  # GST registration doesn't expire
+                "issuing_authority": "Central Board of Indirect Taxes and Customs",
+                "status": "Valid",
+                "digital_signature_hash": "sha256_hash_22222"
+            },
+            {
+                "cert_id": "ENERGY0052024001",
+                "cert_type": "Energy Clearance",
+                "issued_to_name": "Hydrogen Fuel Solutions",
+                "issued_to_id": "CIN987654321",
+                "plant_location": "Special Economic Zone, Thane, Maharashtra",
+                "valid_from": "2024-04-01",
+                "valid_till": "2034-04-01",
+                "issuing_authority": "Ministry of Power",
+                "status": "Valid",
+                "digital_signature_hash": "sha256_hash_33333"
+            }
+        ]
+        
+        # Insert sample certificates
+        for cert in sample_certificates:
+            try:
+                db.certifications.insert_one(cert)
+            except Exception as e:
+                print(f"Certificate {cert['cert_id']} already exists: {e}")
+                
+        print("Certification database initialized successfully")
+        
+    except Exception as e:
+        print(f"Error initializing certification database: {e}")
+
+# Initialize certification database on app start
+init_certification_db()
+
+# Certificate verification logic
+def verify_certificate(cert_id, cert_type, issued_to_id, issued_to_name, plant_location):
+    """
+    Verify certificate against government master database
+    
+    Returns:
+        dict: Verification result with status and details
+    """
+    try:
+        # Look up certificate in master database
+        certificate = db.certifications.find_one({
+            'cert_id': cert_id,
+            'cert_type': cert_type
+        })
+        
+        if not certificate:
+            return {
+                'verified': False,
+                'status': 'rejected',
+                'reason': 'Certificate not found in government database',
+                'details': None
+            }
+        
+        # Check certificate status
+        if certificate['status'] != 'Valid':
+            return {
+                'verified': False,
+                'status': 'rejected',
+                'reason': f"Certificate status is {certificate['status']}",
+                'details': certificate
+            }
+        
+        # Check validity period
+        if certificate['valid_till']:
+            valid_till = datetime.strptime(certificate['valid_till'], '%Y-%m-%d')
+            if valid_till < datetime.now():
+                return {
+                    'verified': False,
+                    'status': 'rejected',
+                    'reason': 'Certificate has expired',
+                    'details': certificate
+                }
+        
+        # Check if issued to matches
+        if certificate['issued_to_id'] != issued_to_id:
+            return {
+                'verified': False,
+                'status': 'rejected',
+                'reason': 'Certificate issued to ID does not match',
+                'details': certificate
+            }
+        
+        # Check if name matches (with some flexibility for minor variations)
+        if not is_name_match(certificate['issued_to_name'], issued_to_name):
+            return {
+                'verified': False,
+                'status': 'rejected',
+                'reason': 'Certificate issued to name does not match',
+                'details': certificate
+            }
+        
+        # Check if plant location matches (with some flexibility)
+        if not is_location_match(certificate['plant_location'], plant_location):
+            return {
+                'verified': False,
+                'status': 'rejected',
+                'reason': 'Plant location does not match certificate',
+                'details': certificate
+            }
+        
+        # All checks passed
+        return {
+            'verified': True,
+            'status': 'verified',
+            'reason': 'Certificate verified successfully',
+            'details': certificate
+        }
+        
+    except Exception as e:
+        return {
+            'verified': False,
+            'status': 'error',
+            'reason': f'Verification error: {str(e)}',
+            'details': None
+        }
+
+def is_name_match(cert_name, user_name):
+    """Check if names match with some flexibility for minor variations"""
+    # Convert to lowercase and remove extra spaces
+    cert_name_clean = ' '.join(cert_name.lower().split())
+    user_name_clean = ' '.join(user_name.lower().split())
+    
+    # Exact match
+    if cert_name_clean == user_name_clean:
+        return True
+    
+    # Check if one contains the other (for company names with variations)
+    if cert_name_clean in user_name_clean or user_name_clean in cert_name_clean:
+        return True
+    
+    # Check for common abbreviations and variations
+    common_variations = {
+        'ltd': 'limited',
+        'pvt': 'private',
+        'corp': 'corporation',
+        'co': 'company',
+        'inc': 'incorporated'
+    }
+    
+    for short, long in common_variations.items():
+        if short in cert_name_clean and long in user_name_clean:
+            return True
+        if long in cert_name_clean and short in user_name_clean:
+            return True
+    
+    return False
+
+def is_location_match(cert_location, user_location):
+    """Check if locations match with some flexibility"""
+    # Convert to lowercase and remove extra spaces
+    cert_loc_clean = ' '.join(cert_location.lower().split())
+    user_loc_clean = ' '.join(user_location.lower().split())
+    
+    # Exact match
+    if cert_loc_clean == user_loc_clean:
+        return True
+    
+    # Check if one contains the other
+    if cert_loc_clean in user_loc_clean or user_loc_clean in cert_loc_clean:
+        return True
+    
+    # Check for city/state matches
+    cert_parts = cert_loc_clean.split(',')
+    user_parts = user_loc_clean.split(',')
+    
+    # Check if any city/state matches
+    for cert_part in cert_parts:
+        for user_part in user_parts:
+            if cert_part.strip() in user_part.strip() or user_part.strip() in cert_part.strip():
+                return True
+    
+    return False
+
+# Certificate verification API endpoints
+@app.route('/api/certificates/verify', methods=['POST'])
+@jwt_required()
+def verify_certificate_api():
+    """Verify a certificate against government database"""
+    try:
+        current_user_id = get_jwt_identity()
+        data = request.get_json()
+        
+        # Validate required fields
+        required_fields = ['cert_id', 'cert_type', 'issued_to_id', 'issued_to_name', 'plant_location']
+        for field in required_fields:
+            if not data.get(field):
+                return jsonify({'error': f'{field} is required'}), 400
+        
+        # Verify certificate
+        verification_result = verify_certificate(
+            data['cert_id'],
+            data['cert_type'],
+            data['issued_to_id'],
+            data['issued_to_name'],
+            data['plant_location']
+        )
+        
+        return jsonify({
+            'success': True,
+            'verification_result': verification_result
+        }), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/certificates/types', methods=['GET'])
+def get_certificate_types():
+    """Get list of available certificate types"""
+    try:
+        # Get unique certificate types from database
+        cert_types = db.certifications.distinct('cert_type')
+        
+        return jsonify({
+            'success': True,
+            'certificate_types': cert_types
+        }), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/certificates/search', methods=['POST'])
+def search_certificates():
+    """Search certificates by various criteria"""
+    try:
+        data = request.get_json()
+        search_criteria = {}
+        
+        # Build search criteria
+        if data.get('cert_id'):
+            search_criteria['cert_id'] = {'$regex': data['cert_id'], '$options': 'i'}
+        
+        if data.get('cert_type'):
+            search_criteria['cert_type'] = data['cert_type']
+        
+        if data.get('issued_to_id'):
+            search_criteria['issued_to_id'] = {'$regex': data['issued_to_id'], '$options': 'i'}
+        
+        if data.get('status'):
+            search_criteria['status'] = data['status']
+        
+        # Search certificates
+        certificates = list(db.certifications.find(search_criteria, {'_id': 0}))
+        
+        return jsonify({
+            'success': True,
+            'certificates': certificates,
+            'count': len(certificates)
+        }), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+# Government Panel API Routes
+@app.route('/api/government/stats', methods=['GET'])
+@jwt_required()
+def get_government_stats():
+    """Get overall system statistics for government panel"""
+    try:
+        current_user_id = get_jwt_identity()
+        user = db.users.find_one({'_id': ObjectId(current_user_id)})
+        
+        # Check if user has government role
+        if user.get('role') != 'government':
+            return jsonify({'error': 'Access denied. Government role required.'}), 403
+        
+        # Get statistics
+        total_users = db.users.count_documents({})
+        total_subsidies = db.subsidies.count_documents({})
+        total_disbursed = db.subsidies.aggregate([
+            {'$match': {'status': 'approved'}},
+            {'$group': {'_id': None, 'total': {'$sum': '$subsidy_amount'}}}
+        ]).next().get('total', 0) if db.subsidies.count_documents({'status': 'approved'}) > 0 else 0
+        
+        active_certificates = db.certifications.count_documents({'status': 'Valid'})
+        
+        # Get recent activities
+        recent_subsidies = list(db.subsidies.find().sort('applied_date', -1).limit(5))
+        recent_activities = []
+        
+        for subsidy in recent_subsidies:
+            user_info = db.users.find_one({'_id': subsidy['user_id']})
+            recent_activities.append({
+                'description': f"{user_info['name'] if user_info else 'Unknown'} applied for {subsidy['subsidy_type'].replace('_', ' ').title()} subsidy",
+                'status': subsidy['status'],
+                'timestamp': subsidy['applied_date'].strftime('%Y-%m-%d %H:%M') if isinstance(subsidy['applied_date'], datetime) else 'Unknown'
+            })
+        
+        return jsonify({
+            'total_users': total_users,
+            'total_subsidies': total_subsidies,
+            'total_disbursed': total_disbursed,
+            'active_certificates': active_certificates,
+            'recent_activities': recent_activities
+        }), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/government/subsidies', methods=['GET'])
+@jwt_required()
+def get_government_subsidies():
+    """Get all subsidies with user details for government panel"""
+    try:
+        current_user_id = get_jwt_identity()
+        user = db.users.find_one({'_id': ObjectId(current_user_id)})
+        
+        # Check if user has government role
+        if user.get('role') != 'government':
+            return jsonify({'error': 'Access denied. Government role required.'}), 403
+        
+        # Get all subsidies with user details
+        subsidies = list(db.subsidies.find())
+        subsidies_with_users = []
+        
+        for subsidy in subsidies:
+            user_info = db.users.find_one({'_id': subsidy['user_id']})
+            subsidies_with_users.append({
+                '_id': str(subsidy['_id']),
+                'user_name': user_info['name'] if user_info else 'Unknown',
+                'user_email': user_info['email'] if user_info else 'Unknown',
+                'plant_name': subsidy.get('plant_name', 'N/A'),
+                'subsidy_type': subsidy.get('subsidy_type', 'N/A'),
+                'subsidy_amount': subsidy.get('subsidy_amount', 0),
+                'status': subsidy.get('status', 'pending'),
+                'applied_date': subsidy.get('applied_date', datetime.utcnow())
+            })
+        
+        return jsonify({'subsidies': subsidies_with_users}), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/government/users', methods=['GET'])
+@jwt_required()
+def get_government_users():
+    """Get all users with their statistics for government panel"""
+    try:
+        current_user_id = get_jwt_identity()
+        user = db.users.find_one({'_id': ObjectId(current_user_id)})
+        
+        # Check if user has government role
+        if user.get('role') != 'government':
+            return jsonify({'error': 'Access denied. Government role required.'}), 403
+        
+        # Get all users with their statistics
+        users = list(db.users.find())
+        users_with_stats = []
+        
+        for user_info in users:
+            # Get user's subsidy statistics
+            user_subsidies = list(db.subsidies.find({'user_id': user_info['_id']}))
+            total_applications = len(user_subsidies)
+            total_received = sum(s.get('subsidy_amount', 0) for s in user_subsidies if s.get('status') == 'approved')
+            
+            users_with_stats.append({
+                '_id': str(user_info['_id']),
+                'name': user_info.get('name', 'Unknown'),
+                'email': user_info.get('email', 'Unknown'),
+                'kyc_status': user_info.get('kyc_status', 'pending'),
+                'total_applications': total_applications,
+                'total_received': total_received
+            })
+        
+        return jsonify({'users': users_with_stats}), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/government/certificates', methods=['GET'])
+@jwt_required()
+def get_government_certificates():
+    """Get all certificates for government panel"""
+    try:
+        current_user_id = get_jwt_identity()
+        user = db.users.find_one({'_id': ObjectId(current_user_id)})
+        
+        # Check if user has government role
+        if user.get('role') != 'government':
+            return jsonify({'error': 'Access denied. Government role required.'}), 403
+        
+        # Get all certificates
+        certificates = list(db.certifications.find())
+        formatted_certificates = []
+        
+        for cert in certificates:
+            formatted_certificates.append({
+                '_id': str(cert['_id']),
+                'cert_id': cert.get('cert_id', 'N/A'),
+                'cert_type': cert.get('cert_type', 'N/A'),
+                'issued_to_name': cert.get('issued_to_name', 'N/A'),
+                'issued_to_id': cert.get('issued_to_id', 'N/A'),
+                'status': cert.get('status', 'Unknown'),
+                'valid_till': cert.get('valid_till', 'N/A')
+            })
+        
+        return jsonify({'certificates': formatted_certificates}), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/government/subsidies/<subsidy_id>/status', methods=['PUT'])
+@jwt_required()
+def update_subsidy_status(subsidy_id):
+    """Update subsidy status (government only)"""
+    try:
+        current_user_id = get_jwt_identity()
+        user = db.users.find_one({'_id': ObjectId(current_user_id)})
+        
+        # Check if user has government role
+        if user.get('role') != 'government':
+            return jsonify({'error': 'Access denied. Government role required.'}), 403
+        
+        data = request.get_json()
+        new_status = data.get('status')
+        reason = data.get('reason', '')
+        
+        if not new_status:
+            return jsonify({'error': 'Status is required'}), 400
+        
+        # Update subsidy status
+        update_data = {'status': new_status}
+        if new_status == 'approved':
+            update_data['approved_date'] = datetime.utcnow()
+        elif new_status == 'rejected':
+            update_data['rejection_reason'] = reason
+            update_data['rejected_date'] = datetime.utcnow()
+        
+        result = db.subsidies.update_one(
+            {'_id': ObjectId(subsidy_id)},
+            {'$set': update_data}
+        )
+        
+        if result.modified_count == 0:
+            return jsonify({'error': 'Subsidy not found'}), 404
+        
+        return jsonify({'message': f'Subsidy status updated to {new_status}'}), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
+
+@app.route('/api/government/certificates/<cert_id>/verify', methods=['PUT'])
+@jwt_required()
+def verify_certificate_government(cert_id):
+    """Verify certificate (government only)"""
+    try:
+        current_user_id = get_jwt_identity()
+        user = db.users.find_one({'_id': ObjectId(current_user_id)})
+        
+        # Check if user has government role
+        if user.get('role') != 'government':
+            return jsonify({'error': 'Access denied. Government role required.'}), 403
+        
+        data = request.get_json()
+        is_verified = data.get('verified')
+        reason = data.get('reason', '')
+        
+        if is_verified is None:
+            return jsonify({'error': 'Verification status is required'}), 400
+        
+        # Update certificate status
+        new_status = 'Valid' if is_verified else 'Rejected'
+        update_data = {
+            'status': new_status,
+            'verified_by': str(current_user_id),
+            'verified_at': datetime.utcnow()
+        }
+        
+        if not is_verified and reason:
+            update_data['rejection_reason'] = reason
+        
+        result = db.certifications.update_one(
+            {'_id': ObjectId(cert_id)},
+            {'$set': update_data}
+        )
+        
+        if result.modified_count == 0:
+            return jsonify({'error': 'Certificate not found'}), 404
+        
+        return jsonify({'message': f'Certificate {new_status.lower()}'}), 200
+        
+    except Exception as e:
+        return jsonify({'error': str(e)}), 500
 
 if __name__ == '__main__':
     if db is not None:

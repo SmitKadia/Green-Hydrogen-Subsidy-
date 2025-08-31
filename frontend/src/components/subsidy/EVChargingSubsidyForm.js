@@ -1,13 +1,17 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import { evChargingAPI } from '../../services/api';
+import { evChargingAPI, paymentAPI } from '../../services/api';
 import toast from 'react-hot-toast';
+import { Zap, Calendar, CreditCard, IndianRupee } from 'lucide-react';
 
-function EVChargingSubsidyForm() {
-  const navigate = useNavigate();
+const EVChargingSubsidyForm = () => {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCalculatingFee, setIsCalculatingFee] = useState(false);
+  const [feeDetails, setFeeDetails] = useState(null);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
 
   const [formData, setFormData] = useState({
     charger_type: '',
@@ -16,38 +20,59 @@ function EVChargingSubsidyForm() {
     location_type: '',
     connector_type: '',
     estimated_cost: '',
-    purpose: '',
-    technical_specifications: '',
-    environmental_impact: '',
-    legal_clearances: ''
+    purpose: ''
   });
 
   const chargerTypes = [
-    'Slow Charger (3-7 kW)',
-    'Fast Charger (22-50 kW)',
-    'Ultra-Fast Charger (150-350 kW)',
-    'DC Fast Charger (50-150 kW)',
-    'Wireless Charging',
-    'Battery Swapping Station'
+    { value: 'slow_charger', label: 'Slow Charger (3-7 kW)', bonus: '0%' },
+    { value: 'fast_charger', label: 'Fast Charger (22-50 kW)', bonus: '50%' },
+    { value: 'ultra_fast_charger', label: 'Ultra-Fast Charger (150-350 kW)', bonus: '100%' },
+    { value: 'dc_fast_charger', label: 'DC Fast Charger (50-150 kW)', bonus: '40%' },
+    { value: 'wireless_charging', label: 'Wireless Charging', bonus: '30%' },
+    { value: 'battery_swapping', label: 'Battery Swapping Station', bonus: '60%' }
+  ];
+
+  const powerRanges = [
+    { value: '3-7', label: '3-7 kW', bonus: '0%' },
+    { value: '8-22', label: '8-22 kW', bonus: '10%' },
+    { value: '23-50', label: '23-50 kW', bonus: '20%' },
+    { value: '51-150', label: '51-150 kW', bonus: '30%' },
+    { value: '151-350', label: '151-350 kW', bonus: '40%' }
+  ];
+
+  const costRanges = [
+    { value: '50000-100000', label: '₹50K - ₹1L', bonus: '0%' },
+    { value: '100001-250000', label: '₹1L - ₹2.5L', bonus: '5%' },
+    { value: '250001-500000', label: '₹2.5L - ₹5L', bonus: '10%' },
+    { value: '500001+', label: '₹5L+', bonus: '15%' }
+  ];
+
+  const purposeOptions = [
+    { value: 'residential', label: 'Residential Use' },
+    { value: 'commercial', label: 'Commercial Use' },
+    { value: 'public_infrastructure', label: 'Public Infrastructure' },
+    { value: 'highway', label: 'Highway/Expressway' },
+    { value: 'shopping_mall', label: 'Shopping Mall' },
+    { value: 'office_complex', label: 'Office Complex' }
   ];
 
   const locationTypes = [
-    'Residential',
-    'Commercial',
-    'Highway/Expressway',
-    'Public Parking',
-    'Shopping Mall',
-    'Office Complex',
-    'Public Infrastructure'
+    { value: 'residential', label: 'Residential', bonus: '0%' },
+    { value: 'commercial', label: 'Commercial', bonus: '10%' },
+    { value: 'highway', label: 'Highway/Expressway', bonus: '40%' },
+    { value: 'public_parking', label: 'Public Parking', bonus: '15%' },
+    { value: 'shopping_mall', label: 'Shopping Mall', bonus: '5%' },
+    { value: 'office_complex', label: 'Office Complex', bonus: '5%' },
+    { value: 'public_infrastructure', label: 'Public Infrastructure', bonus: '20%' }
   ];
 
   const connectorTypes = [
-    'Type 2 (Mennekes)',
-    'CCS (Combined Charging System)',
-    'CHAdeMO',
-    'GB/T (China Standard)',
-    'Tesla Supercharger',
-    'Universal Multi-Standard'
+    { value: 'type2', label: 'Type 2 (Mennekes)', bonus: '0%' },
+    { value: 'ccs', label: 'CCS (Combined Charging System)', bonus: '10%' },
+    { value: 'chademo', label: 'CHAdeMO', bonus: '5%' },
+    { value: 'gbt', label: 'GB/T (China Standard)', bonus: '5%' },
+    { value: 'tesla', label: 'Tesla Supercharger', bonus: '15%' },
+    { value: 'universal', label: 'Universal Multi-Standard', bonus: '15%' }
   ];
 
   const handleInputChange = (e) => {
@@ -58,159 +83,118 @@ function EVChargingSubsidyForm() {
     }));
   };
 
-  const calculateEstimatedSubsidy = () => {
-    const power = parseFloat(formData.power_rating) || 0;
-    const baseSubsidy = power * 25000; // ₹25,000 per kW
-    
-    let totalSubsidy = baseSubsidy;
-    
-    // Charger type bonuses
-    if (formData.charger_type === 'Ultra-Fast Charger (150-350 kW)') {
-      totalSubsidy += baseSubsidy * 1.0; // +100% bonus
-    } else if (formData.charger_type === 'Fast Charger (22-50 kW)') {
-      totalSubsidy += baseSubsidy * 0.5; // +50% bonus
-    } else if (formData.charger_type === 'DC Fast Charger (50-150 kW)') {
-      totalSubsidy += baseSubsidy * 0.4; // +40% bonus
+  const calculateFee = async () => {
+    if (!formData.charger_type || !formData.power_rating || !formData.installation_date || 
+        !formData.location_type || !formData.connector_type || !formData.estimated_cost || !formData.purpose) {
+      toast.error('Please fill in all required fields first');
+      return;
     }
-    
-    // Location type bonuses
-    if (formData.location_type === 'Highway/Expressway') {
-      totalSubsidy += baseSubsidy * 0.4; // +40% bonus
-    } else if (formData.location_type === 'Public Infrastructure') {
-      totalSubsidy += baseSubsidy * 0.2; // +20% bonus
+
+    setIsCalculatingFee(true);
+    try {
+      const response = await paymentAPI.calculateFee('ev_charging', formData);
+      if (response.success) {
+        setFeeDetails(response.fee_details);
+        setShowPaymentModal(true);
+      } else {
+        toast.error(response.error || 'Failed to calculate fee');
+      }
+    } catch (error) {
+      console.error('Error calculating fee:', error);
+      toast.error('Failed to calculate application fee');
+    } finally {
+      setIsCalculatingFee(false);
     }
-    
-    // Connector type bonuses
-    if (formData.connector_type === 'Universal Multi-Standard') {
-      totalSubsidy += baseSubsidy * 0.15; // +15% bonus
-    } else if (formData.connector_type === 'CCS (Combined Charging System)') {
-      totalSubsidy += baseSubsidy * 0.1; // +10% bonus
-    }
-    
-    return Math.min(totalSubsidy, 300000); // Cap at ₹3,00,000
   };
 
-  const validateForm = () => {
-    if (!formData.charger_type) {
-      toast.error('Please select charger type');
-      return false;
+  const handlePayment = async () => {
+    if (!feeDetails) return;
+
+    try {
+      // Create Razorpay order
+      const orderResponse = await paymentAPI.createOrder('ev_charging', formData);
+      if (!orderResponse.success) {
+        toast.error(orderResponse.error || 'Failed to create payment order');
+        return;
+      }
+
+      const options = {
+        key: 'rzp_test_YourTestKeyId', // Replace with your actual Razorpay key
+        amount: orderResponse.amount,
+        currency: orderResponse.currency,
+        name: 'Subsidy Application Fee',
+        description: 'EV Charging Subsidy Application Processing Fee',
+        order_id: orderResponse.order_id,
+        handler: async function (response) {
+          try {
+            // Verify payment
+            const verifyResponse = await paymentAPI.verifyPayment({
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_signature: response.razorpay_signature,
+              subsidy_type: 'ev_charging',
+              form_data: formData
+            });
+
+            if (verifyResponse.success) {
+              toast.success(verifyResponse.message);
+        navigate('/dashboard');
+      } else {
+              toast.error(verifyResponse.error || 'Payment verification failed');
+      }
+    } catch (error) {
+            console.error('Payment verification error:', error);
+            toast.error('Payment verification failed');
+          }
+        },
+        prefill: {
+          name: user?.name || '',
+          email: user?.email || '',
+          contact: user?.phone || ''
+        },
+        theme: {
+          color: '#3B82F6'
+        }
+      };
+
+      const rzp = new window.Razorpay(options);
+      rzp.open();
+
+    } catch (error) {
+      console.error('Payment error:', error);
+      toast.error('Failed to initiate payment');
     }
-    if (!formData.power_rating || parseFloat(formData.power_rating) < 3) {
-      toast.error('Power rating must be at least 3 kW');
-      return false;
-    }
-    if (!formData.installation_date) {
-      toast.error('Please select installation date');
-      return false;
-    }
-    if (!formData.location_type) {
-      toast.error('Please select location type');
-      return false;
-    }
-    if (!formData.connector_type) {
-      toast.error('Please select connector type');
-      return false;
-    }
-    if (!formData.estimated_cost || parseFloat(formData.estimated_cost) <= 0) {
-      toast.error('Please enter valid estimated cost');
-      return false;
-    }
-    if (!formData.purpose.trim()) {
-      toast.error('Please describe the purpose');
-      return false;
-    }
-    if (!formData.technical_specifications.trim()) {
-      toast.error('Please provide technical specifications');
-      return false;
-    }
-    if (!formData.environmental_impact.trim()) {
-      toast.error('Please describe environmental impact');
-      return false;
-    }
-    if (!formData.legal_clearances.trim()) {
-      toast.error('Please provide legal clearance details');
-      return false;
-    }
-    return true;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
-    if (!validateForm()) return;
-    
-    setIsSubmitting(true);
-    
-    try {
-      const response = await evChargingAPI.apply({
-        ...formData,
-        user_id: user.id,
-        estimated_subsidy: calculateEstimatedSubsidy()
-      });
-      
-      if (response.data.success) {
-        toast.success('EV Charging Infrastructure subsidy application submitted successfully!');
-        navigate('/dashboard');
-      } else {
-        toast.error(response.data.message || 'Failed to submit application');
-      }
-    } catch (error) {
-      console.error('Error submitting application:', error);
-      if (error.response?.data?.message) {
-        toast.error(error.response.data.message);
-      } else if (error.message === 'Network Error') {
-        toast.error('Network error. Please check your connection.');
-      } else {
-        toast.error('Failed to submit application. Please try again.');
-      }
-    } finally {
-      setIsSubmitting(false);
-    }
+    calculateFee();
   };
 
-  const estimatedSubsidy = calculateEstimatedSubsidy();
-
   return (
-    <div className="max-w-4xl mx-auto px-4 py-8">
-      <div className="bg-white rounded-lg shadow-lg p-6">
-        <h1 className="text-3xl font-bold text-center text-blue-800 mb-8">
-          EV Charging Infrastructure Subsidy Application
-        </h1>
-
-        {/* Eligibility Requirements */}
-        <div className="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-6">
-          <h2 className="text-lg font-semibold text-blue-800 mb-3">Eligibility Requirements</h2>
-          <ul className="text-blue-700 space-y-1 text-sm">
-            <li>• Minimum power rating: 3 kW</li>
-            <li>• Installation must be within last 2 years</li>
-            <li>• Technical specifications must be provided</li>
-            <li>• Legal clearances are mandatory</li>
-            <li>• Environmental impact assessment required</li>
-          </ul>
-        </div>
-
-        {/* Estimated Subsidy Calculator */}
-        <div className="bg-green-50 border border-green-200 rounded-lg p-4 mb-6">
-          <h2 className="text-lg font-semibold text-green-800 mb-3">Estimated Subsidy Calculator</h2>
-          <div className="grid grid-cols-2 gap-4 text-sm">
-            <div>
-              <p className="text-green-700">Base Subsidy: ₹{((parseFloat(formData.power_rating) || 0) * 25000).toLocaleString()}</p>
-              <p className="text-green-700">Charger Type Bonus: {formData.charger_type === 'Ultra-Fast Charger (150-350 kW)' ? '+100%' : formData.charger_type === 'Fast Charger (22-50 kW)' ? '+50%' : formData.charger_type === 'DC Fast Charger (50-150 kW)' ? '+40%' : '0%'}</p>
-              <p className="text-green-700">Location Bonus: {formData.location_type === 'Highway/Expressway' ? '+40%' : formData.location_type === 'Public Infrastructure' ? '+20%' : '0%'}</p>
-            </div>
-            <div className="text-right">
-              <p className="text-lg font-bold text-green-800">Total Estimated Subsidy:</p>
-              <p className="text-2xl font-bold text-green-800">₹{estimatedSubsidy.toLocaleString()}</p>
-            </div>
+    <div className="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 py-8">
+      <div className="max-w-4xl mx-auto px-4">
+        {/* Header */}
+        <div className="text-center mb-8">
+          <div className="flex items-center justify-center mb-4">
+            <Zap className="w-12 h-12 text-blue-600 mr-3" />
+            <h1 className="text-4xl font-bold text-gray-800">EV Charging Subsidy</h1>
           </div>
+          <p className="text-lg text-gray-600 max-w-2xl mx-auto">
+            Apply for EV Charging subsidy with simple dropdown selections. 
+            No complex validations - just select and submit!
+          </p>
         </div>
+
+        {/* Application Form */}
+        <div className="bg-white rounded-lg shadow-lg p-8">
+          <h2 className="text-2xl font-semibold text-gray-800 mb-6">Application Form</h2>
 
         <form onSubmit={handleSubmit} className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Charger Type */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Charger Type *
+                Charger Type <span className="text-red-500">*</span>
               </label>
               <select
                 name="charger_type"
@@ -221,7 +205,9 @@ function EVChargingSubsidyForm() {
               >
                 <option value="">Select Charger Type</option>
                 {chargerTypes.map(type => (
-                  <option key={type} value={type}>{type}</option>
+                  <option key={type.value} value={type.value}>
+                    {type.label} (Bonus: {type.bonus})
+                  </option>
                 ))}
               </select>
             </div>
@@ -229,32 +215,34 @@ function EVChargingSubsidyForm() {
             {/* Power Rating */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Power Rating (kW) *
+                Power Rating (kW) <span className="text-red-500">*</span>
               </label>
-              <input
-                type="number"
+              <select
                 name="power_rating"
                 value={formData.power_rating}
                 onChange={handleInputChange}
-                min="3"
-                step="0.1"
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="e.g., 50.0"
                 required
-              />
+              >
+                <option value="">Select Power Range</option>
+                {powerRanges.map(range => (
+                  <option key={range.value} value={range.value}>
+                    {range.label} (Bonus: {range.bonus})
+                  </option>
+                ))}
+              </select>
             </div>
 
             {/* Installation Date */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Installation Date *
+                Installation Date <span className="text-red-500">*</span>
               </label>
               <input
                 type="date"
                 name="installation_date"
                 value={formData.installation_date}
                 onChange={handleInputChange}
-                max={new Date().toISOString().split('T')[0]}
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
                 required
               />
@@ -263,7 +251,7 @@ function EVChargingSubsidyForm() {
             {/* Location Type */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Location Type *
+                Location Type <span className="text-red-500">*</span>
               </label>
               <select
                 name="location_type"
@@ -274,7 +262,9 @@ function EVChargingSubsidyForm() {
               >
                 <option value="">Select Location Type</option>
                 {locationTypes.map(type => (
-                  <option key={type} value={type}>{type}</option>
+                  <option key={type.value} value={type.value}>
+                    {type.label} (Bonus: {type.bonus})
+                  </option>
                 ))}
               </select>
             </div>
@@ -282,7 +272,7 @@ function EVChargingSubsidyForm() {
             {/* Connector Type */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Connector Type *
+                Connector Type <span className="text-red-500">*</span>
               </label>
               <select
                 name="connector_type"
@@ -293,7 +283,9 @@ function EVChargingSubsidyForm() {
               >
                 <option value="">Select Connector Type</option>
                 {connectorTypes.map(type => (
-                  <option key={type} value={type}>{type}</option>
+                  <option key={type.value} value={type.value}>
+                    {type.label} (Bonus: {type.bonus})
+                  </option>
                 ))}
               </select>
             </div>
@@ -301,97 +293,53 @@ function EVChargingSubsidyForm() {
             {/* Estimated Cost */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Estimated Cost (₹) *
+                Estimated Cost (₹) <span className="text-red-500">*</span>
               </label>
-              <input
-                type="number"
+              <select
                 name="estimated_cost"
                 value={formData.estimated_cost}
                 onChange={handleInputChange}
-                min="0"
-                step="1000"
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-                placeholder="e.g., 300000"
                 required
-              />
-            </div>
+              >
+                <option value="">Select Cost Range</option>
+                {costRanges.map(range => (
+                  <option key={range.value} value={range.value}>{range.label}</option>
+                ))}
+              </select>
           </div>
 
           {/* Purpose */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
-              Purpose of Installation *
+                Purpose of Installation <span className="text-red-500">*</span>
             </label>
-            <textarea
+              <select
               name="purpose"
               value={formData.purpose}
               onChange={handleInputChange}
-              rows="3"
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="Describe the purpose and benefits of this EV charging installation..."
               required
-            />
-          </div>
-
-          {/* Technical Specifications */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Technical Specifications *
-            </label>
-            <textarea
-              name="technical_specifications"
-              value={formData.technical_specifications}
-              onChange={handleInputChange}
-              rows="4"
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="Provide detailed technical specifications including power ratings, connector types, safety features, etc..."
-              required
-            />
-          </div>
-
-          {/* Environmental Impact */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Environmental Impact Assessment *
-            </label>
-            <textarea
-              name="environmental_impact"
-              value={formData.environmental_impact}
-              onChange={handleInputChange}
-              rows="3"
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="Describe the environmental benefits and any potential impacts..."
-              required
-            />
-          </div>
-
-          {/* Legal Clearances */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Legal Clearances & Permissions *
-            </label>
-            <textarea
-              name="legal_clearances"
-              value={formData.legal_clearances}
-              onChange={handleInputChange}
-              rows="3"
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500"
-              placeholder="List all required legal clearances, permits, and approvals obtained..."
-              required
-            />
+              >
+                <option value="">Select Purpose</option>
+                {purposeOptions.map(option => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
           </div>
 
           {/* Submit Button */}
-          <div className="flex justify-center">
+            <div className="pt-6">
             <button
               type="submit"
               disabled={isSubmitting}
-              className="bg-blue-600 text-white px-8 py-3 rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-lg font-semibold"
+                className="w-full bg-blue-600 text-white py-3 px-6 rounded-lg font-semibold hover:bg-blue-700 focus:ring-4 focus:ring-blue-200 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSubmitting ? 'Submitting...' : 'Submit Application'}
             </button>
           </div>
         </form>
+        </div>
       </div>
     </div>
   );

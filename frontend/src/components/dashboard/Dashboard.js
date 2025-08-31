@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { Link } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import { subsidyAPI, systemAPI } from '../../services/api';
+import { subsidyAPI, systemAPI, certificateAPI } from '../../services/api';
 import { 
   User, 
   Shield, 
@@ -17,9 +17,11 @@ function Dashboard() {
   const { user, updateUser } = useAuth();
   const [dashboardData, setDashboardData] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [certificateStats, setCertificateStats] = useState(null);
 
   useEffect(() => {
     fetchDashboardData();
+    fetchCertificateStats();
   }, []);
 
   const fetchDashboardData = async () => {
@@ -53,6 +55,20 @@ function Dashboard() {
     }
   };
 
+  const fetchCertificateStats = async () => {
+    try {
+      const response = await certificateAPI.getTypes();
+      // The API returns the data directly, not wrapped in a success property
+      if (response && response.certificate_types) {
+        setCertificateStats({
+          total_types: response.certificate_types.length,
+          available_types: response.certificate_types
+        });
+      }
+    } catch (error) {
+      console.error('Error fetching certificate stats:', error);
+    }
+  };
 
 
   if (loading) {
@@ -96,32 +112,7 @@ function Dashboard() {
 
       {/* Status Cards */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-8">
-        {/* KYC Status */}
-        <div className="card">
-          <div className="flex items-center">
-            <div className="flex-shrink-0">
-              <div className={`w-12 h-12 rounded-lg flex items-center justify-center ${
-                user?.kyc_status === 'verified' ? 'bg-success-100' : 
-                user?.kyc_status === 'pending' ? 'bg-warning-100' : 'bg-danger-100'
-              }`}>
-                <Shield className={`h-6 w-6 ${
-                  user?.kyc_status === 'verified' ? 'text-success-600' : 
-                  user?.kyc_status === 'pending' ? 'text-warning-600' : 'text-danger-600'
-                }`} />
-              </div>
-            </div>
-            <div className="ml-4">
-              <p className="text-sm font-medium text-gray-500">KYC Status</p>
-              <p className={`text-lg font-semibold ${
-                user?.kyc_status === 'verified' ? 'text-success-600' : 
-                user?.kyc_status === 'pending' ? 'text-warning-600' : 'text-danger-600'
-              }`}>
-                {user?.kyc_status === 'verified' ? 'Verified' : 
-                 user?.kyc_status === 'pending' ? 'Pending' : 'Rejected'}
-              </p>
-            </div>
-          </div>
-        </div>
+
 
         {/* Total Applications */}
         <div className="card">
@@ -216,22 +207,7 @@ function Dashboard() {
       <div className="mb-8">
         <h2 className="text-xl font-semibold text-gray-900 mb-4">Quick Actions</h2>
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-          {user?.kyc_status !== 'verified' && (
-            <Link
-              to="/kyc"
-              className="card hover:shadow-medium transition-shadow duration-200 cursor-pointer"
-            >
-              <div className="flex items-center">
-                <div className="w-10 h-10 rounded-lg bg-primary-100 flex items-center justify-center">
-                  <Shield className="h-5 w-5 text-primary-600" />
-                </div>
-                <div className="ml-3">
-                  <p className="font-medium text-gray-900">Complete KYC</p>
-                  <p className="text-sm text-gray-500">Verify your identity</p>
-                </div>
-              </div>
-            </Link>
-          )}
+
           
                      <Link
              to="/subsidy"
@@ -254,35 +230,7 @@ function Dashboard() {
 
       
 
-      {/* KYC Alert */}
-      {user?.kyc_status !== 'verified' && (
-        <div className="card border-l-4 border-warning-400 bg-warning-50">
-          <div className="flex">
-            <div className="flex-shrink-0">
-              <AlertCircle className="h-5 w-5 text-warning-400" />
-            </div>
-            <div className="ml-3">
-              <h3 className="text-sm font-medium text-warning-800">
-                KYC Verification Required
-              </h3>
-              <div className="mt-2 text-sm text-warning-700">
-                <p>
-                  You need to complete your KYC verification before applying for subsidies. 
-                  This helps us verify your identity and prevent fraud.
-                </p>
-              </div>
-              <div className="mt-4">
-                <Link
-                  to="/kyc"
-                  className="btn-warning text-sm"
-                >
-                  Complete KYC Now
-                </Link>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+
     </div>
   );
 }

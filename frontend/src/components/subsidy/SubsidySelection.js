@@ -8,13 +8,8 @@ function SubsidySelection() {
       
       {/* General Application Option */}
       <div className="text-center mb-8">
-        <Link 
-          to="/subsidy/apply"
-          className="inline-block bg-gradient-to-r from-purple-600 to-indigo-600 text-white px-8 py-4 rounded-lg text-lg font-semibold hover:from-purple-700 hover:to-indigo-700 transition-all duration-200 shadow-lg hover:shadow-xl transform hover:-translate-y-1"
-        >
-          🚀 Apply for Any Subsidy Type
-        </Link>
-        <p className="text-gray-600 mt-2">Use our unified application form for any subsidy type</p>
+        <h2 className="text-3xl font-bold text-gray-800 mb-4">Choose Your Subsidy Type</h2>
+        <p className="text-gray-600">Select from our available subsidy options below</p>
       </div>
       
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">

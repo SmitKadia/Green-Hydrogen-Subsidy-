@@ -49,40 +49,34 @@ function SubsidyForm() {
       name: 'Hydrogen Plant Subsidy',
       description: 'Government subsidy for hydrogen production plants with green energy bonuses',
       maxAmount: 10000000,
-      requirements: ['Valid KYC', 'Plant capacity 1-1000 MW', 'Environmental clearances', 'Technical specifications']
+      requirements: ['Plant capacity 1-1000 MW', 'Environmental clearances', 'Technical specifications']
     },
     {
       id: 'solar_energy',
       name: 'Solar Energy Subsidy',
       description: 'Comprehensive subsidy for solar power projects and installations',
       maxAmount: 500000,
-      requirements: ['Valid KYC', 'Minimum 1 kW capacity', 'Technical specifications', 'Legal clearances']
+      requirements: ['Minimum 1 kW capacity', 'Technical specifications', 'Legal clearances']
     },
     {
       id: 'ev_charging',
       name: 'EV Charging Infrastructure',
       description: 'Subsidy for electric vehicle charging stations',
       maxAmount: 300000,
-      requirements: ['Valid KYC', 'Minimum 3 kW power rating', 'Location specifications', 'Safety certifications']
+      requirements: ['Minimum 3 kW power rating', 'Location specifications', 'Safety certifications']
     },
     {
       id: 'waste_to_energy',
       name: 'Waste to Energy',
       description: 'Subsidy for waste processing plants converting waste to clean energy',
       maxAmount: 800000,
-      requirements: ['Valid KYC', 'Minimum 5 tons/day capacity', 'Environmental impact assessment', 'Legal clearances']
+      requirements: ['Minimum 5 tons/day capacity', 'Environmental impact assessment', 'Legal clearances']
     }
   ];
 
   useEffect(() => {
-    // Check if user can apply for subsidy
-    if (user?.kyc_status !== 'verified') {
-      toast.error('You must complete KYC verification before applying for subsidies');
-      navigate('/kyc');
-    } else {
-      // Fetch user's subsidy statistics
-      fetchUserSubsidyStats();
-    }
+    // Fetch user's subsidy statistics
+    fetchUserSubsidyStats();
   }, [user, navigate]);
 
   const fetchUserSubsidyStats = async () => {
@@ -347,35 +341,7 @@ function SubsidyForm() {
         </div>
       </div>
 
-      {/* KYC Status Check */}
-      {user?.kyc_status !== 'verified' && (
-        <div className="card border-l-4 border-danger-400 bg-danger-50 mb-8">
-          <div className="flex">
-            <div className="flex-shrink-0">
-              <AlertCircle className="h-5 w-5 text-danger-400" />
-            </div>
-            <div className="ml-3">
-              <h3 className="text-sm font-medium text-danger-800">
-                KYC Verification Required
-              </h3>
-              <div className="mt-2 text-sm text-danger-700">
-                <p>
-                  You must complete your KYC verification before applying for subsidies. 
-                  Please complete your KYC first.
-                </p>
-              </div>
-              <div className="mt-4">
-                <button
-                  onClick={() => navigate('/kyc')}
-                  className="btn-danger text-sm"
-                >
-                  Complete KYC First
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
+
 
       {/* Form */}
       <form onSubmit={handleSubmit} className="space-y-8">
@@ -762,7 +728,7 @@ function SubsidyForm() {
         <div className="flex justify-center">
           <button
             type="submit"
-            disabled={loading || user?.kyc_status !== 'verified'}
+                            disabled={loading}
             className="btn-success px-8 py-3 text-lg disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {loading ? (

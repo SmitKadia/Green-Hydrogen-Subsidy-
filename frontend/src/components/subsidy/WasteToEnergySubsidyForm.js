@@ -1,13 +1,17 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../../contexts/AuthContext';
-import { wasteToEnergyAPI } from '../../services/api';
+import { wasteToEnergyAPI, paymentAPI } from '../../services/api';
 import toast from 'react-hot-toast';
+import { Recycle, Calendar, CreditCard, IndianRupee } from 'lucide-react';
 
-function WasteToEnergySubsidyForm() {
-  const navigate = useNavigate();
+const WasteToEnergySubsidyForm = () => {
   const { user } = useAuth();
+  const navigate = useNavigate();
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [isCalculatingFee, setIsCalculatingFee] = useState(false);
+  const [feeDetails, setFeeDetails] = useState(null);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
 
   const [formData, setFormData] = useState({
     technology_type: '',
@@ -16,39 +20,59 @@ function WasteToEnergySubsidyForm() {
     waste_type: '',
     energy_output: '',
     estimated_cost: '',
-    purpose: '',
-    technical_specifications: '',
-    environmental_impact: '',
-    legal_clearances: ''
+    purpose: ''
   });
 
   const technologyTypes = [
-    'Plasma Arc Gasification',
-    'Pyrolysis',
-    'Anaerobic Digestion',
-    'Incineration',
-    'Gasification',
-    'Biomass Combustion',
-    'Landfill Gas Recovery'
+    { value: 'plasma_arc', label: 'Plasma Arc Gasification', bonus: '60%' },
+    { value: 'pyrolysis', label: 'Pyrolysis', bonus: '50%' },
+    { value: 'anaerobic_digestion', label: 'Anaerobic Digestion', bonus: '30%' },
+    { value: 'incineration', label: 'Incineration', bonus: '20%' },
+    { value: 'gasification', label: 'Gasification', bonus: '25%' },
+    { value: 'biomass_combustion', label: 'Biomass Combustion', bonus: '15%' },
+    { value: 'landfill_gas', label: 'Landfill Gas Recovery', bonus: '10%' }
+  ];
+
+  const capacityRanges = [
+    { value: '1-10', label: '1-10 tons/day', bonus: '0%' },
+    { value: '11-50', label: '11-50 tons/day', bonus: '10%' },
+    { value: '51-100', label: '51-100 tons/day', bonus: '20%' },
+    { value: '101-500', label: '101-500 tons/day', bonus: '30%' },
+    { value: '500+', label: '500+ tons/day', bonus: '40%' }
+  ];
+
+  const costRanges = [
+    { value: '1000000-5000000', label: '₹10L - ₹50L', bonus: '0%' },
+    { value: '5000001-20000000', label: '₹50L - ₹2Cr', bonus: '5%' },
+    { value: '20000001-50000000', label: '₹2Cr - ₹5Cr', bonus: '10%' },
+    { value: '50000001+', label: '₹5Cr+', bonus: '15%' }
+  ];
+
+  const purposeOptions = [
+    { value: 'waste_management', label: 'Waste Management' },
+    { value: 'energy_generation', label: 'Energy Generation' },
+    { value: 'environmental_protection', label: 'Environmental Protection' },
+    { value: 'renewable_energy', label: 'Renewable Energy Production' },
+    { value: 'circular_economy', label: 'Circular Economy Initiative' }
   ];
 
   const wasteTypes = [
-    'Municipal Solid Waste',
-    'Biomedical Waste',
-    'Agricultural Waste',
-    'Industrial Waste',
-    'Construction & Demolition',
-    'Organic Waste',
-    'Mixed Waste'
+    { value: 'municipal', label: 'Municipal Solid Waste', bonus: '20%' },
+    { value: 'biomedical', label: 'Biomedical Waste', bonus: '40%' },
+    { value: 'agricultural', label: 'Agricultural Waste', bonus: '30%' },
+    { value: 'industrial', label: 'Industrial Waste', bonus: '25%' },
+    { value: 'construction', label: 'Construction & Demolition', bonus: '15%' },
+    { value: 'organic', label: 'Organic Waste', bonus: '20%' },
+    { value: 'mixed', label: 'Mixed Waste', bonus: '10%' }
   ];
 
   const energyOutputs = [
-    'Electricity Generation',
-    'Heat Production',
-    'Biogas Production',
-    'Biofuel Production',
-    'Combined Heat & Power',
-    'Steam Generation'
+    { value: 'electricity', label: 'Electricity Generation', bonus: '0%' },
+    { value: 'heat', label: 'Heat Production', bonus: '10%' },
+    { value: 'biogas', label: 'Biogas Production', bonus: '20%' },
+    { value: 'biofuel', label: 'Biofuel Production', bonus: '15%' },
+    { value: 'combined_heat_power', label: 'Combined Heat & Power', bonus: '25%' },
+    { value: 'steam', label: 'Steam Generation', bonus: '5%' }
   ];
 
   const handleInputChange = (e) => {
@@ -59,161 +83,118 @@ function WasteToEnergySubsidyForm() {
     }));
   };
 
-  const calculateEstimatedSubsidy = () => {
-    const capacity = parseFloat(formData.processing_capacity) || 0;
-    const baseSubsidy = capacity * 40000; // ₹40,000 per ton/day
-    
-    let totalSubsidy = baseSubsidy;
-    
-    // Technology type bonuses
-    if (formData.technology_type === 'Plasma Arc Gasification') {
-      totalSubsidy += baseSubsidy * 0.6; // +60% bonus
-    } else if (formData.technology_type === 'Pyrolysis') {
-      totalSubsidy += baseSubsidy * 0.5; // +50% bonus
-    } else if (formData.technology_type === 'Anaerobic Digestion') {
-      totalSubsidy += baseSubsidy * 0.3; // +30% bonus
+  const calculateFee = async () => {
+    if (!formData.technology_type || !formData.processing_capacity || !formData.installation_date || 
+        !formData.waste_type || !formData.energy_output || !formData.estimated_cost || !formData.purpose) {
+      toast.error('Please fill in all required fields first');
+      return;
     }
-    
-    // Waste type bonuses
-    if (formData.waste_type === 'Biomedical Waste') {
-      totalSubsidy += baseSubsidy * 0.4; // +40% bonus
-    } else if (formData.waste_type === 'Agricultural Waste') {
-      totalSubsidy += baseSubsidy * 0.3; // +30% bonus
-    } else if (formData.waste_type === 'Municipal Solid Waste') {
-      totalSubsidy += baseSubsidy * 0.2; // +20% bonus
+
+    setIsCalculatingFee(true);
+    try {
+      const response = await paymentAPI.calculateFee('waste_to_energy', formData);
+      if (response.success) {
+        setFeeDetails(response.fee_details);
+        setShowPaymentModal(true);
+      } else {
+        toast.error(response.error || 'Failed to calculate fee');
+      }
+    } catch (error) {
+      console.error('Error calculating fee:', error);
+      toast.error('Failed to calculate application fee');
+    } finally {
+      setIsCalculatingFee(false);
     }
-    
-    // Energy output bonuses
-    if (formData.energy_output === 'Combined Heat & Power') {
-      totalSubsidy += baseSubsidy * 0.25; // +25% bonus
-    } else if (formData.energy_output === 'Biogas Production') {
-      totalSubsidy += baseSubsidy * 0.2; // +20% bonus
-    }
-    
-    return Math.min(totalSubsidy, 800000); // Cap at ₹8,00,000
   };
 
-  const validateForm = () => {
-    if (!formData.technology_type) {
-      toast.error('Please select technology type');
-      return false;
+  const handlePayment = async () => {
+    if (!feeDetails) return;
+
+    try {
+      // Create Razorpay order
+      const orderResponse = await paymentAPI.createOrder('waste_to_energy', formData);
+      if (!orderResponse.success) {
+        toast.error(orderResponse.error || 'Failed to create payment order');
+        return;
+      }
+
+      const options = {
+        key: 'rzp_test_YourTestKeyId', // Replace with your actual Razorpay key
+        amount: orderResponse.amount,
+        currency: orderResponse.currency,
+        name: 'Subsidy Application Fee',
+        description: 'Waste to Energy Subsidy Application Processing Fee',
+        order_id: orderResponse.order_id,
+        handler: async function (response) {
+          try {
+            // Verify payment
+            const verifyResponse = await paymentAPI.verifyPayment({
+              razorpay_payment_id: response.razorpay_payment_id,
+              razorpay_order_id: response.razorpay_order_id,
+              razorpay_signature: response.razorpay_signature,
+              subsidy_type: 'waste_to_energy',
+              form_data: formData
+            });
+
+            if (verifyResponse.success) {
+              toast.success(verifyResponse.message);
+        navigate('/dashboard');
+      } else {
+              toast.error(verifyResponse.error || 'Payment verification failed');
+      }
+    } catch (error) {
+            console.error('Payment verification error:', error);
+            toast.error('Payment verification failed');
+          }
+        },
+        prefill: {
+          name: user?.name || '',
+          email: user?.email || '',
+          contact: user?.phone || ''
+        },
+        theme: {
+          color: '#3B82F6'
+        }
+      };
+
+      const rzp = new window.Razorpay(options);
+      rzp.open();
+
+    } catch (error) {
+      console.error('Payment error:', error);
+      toast.error('Failed to initiate payment');
     }
-    if (!formData.processing_capacity || parseFloat(formData.processing_capacity) < 5) {
-      toast.error('Processing capacity must be at least 5 tons/day');
-      return false;
-    }
-    if (!formData.installation_date) {
-      toast.error('Please select installation date');
-      return false;
-    }
-    if (!formData.waste_type) {
-      toast.error('Please select waste type');
-      return false;
-    }
-    if (!formData.energy_output) {
-      toast.error('Please select energy output type');
-      return false;
-    }
-    if (!formData.estimated_cost || parseFloat(formData.estimated_cost) <= 0) {
-      toast.error('Please enter valid estimated cost');
-      return false;
-    }
-    if (!formData.purpose.trim()) {
-      toast.error('Please describe the purpose');
-      return false;
-    }
-    if (!formData.technical_specifications.trim()) {
-      toast.error('Please provide technical specifications');
-      return false;
-    }
-    if (!formData.environmental_impact.trim()) {
-      toast.error('Please describe environmental impact');
-      return false;
-    }
-    if (!formData.legal_clearances.trim()) {
-      toast.error('Please provide legal clearance details');
-      return false;
-    }
-    return true;
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
-    
-    if (!validateForm()) return;
-    
-    setIsSubmitting(true);
-    
-    try {
-      const response = await wasteToEnergyAPI.apply({
-        ...formData,
-        user_id: user.id,
-        estimated_subsidy: calculateEstimatedSubsidy()
-      });
-      
-      if (response.data.success) {
-        toast.success('Waste to Energy subsidy application submitted successfully!');
-        navigate('/dashboard');
-      } else {
-        toast.error(response.data.message || 'Failed to submit application');
-      }
-    } catch (error) {
-      console.error('Error submitting application:', error);
-      if (error.response?.data?.message) {
-        toast.error(error.response.data.message);
-      } else if (error.message === 'Network Error') {
-        toast.error('Network error. Please check your connection.');
-      } else {
-        toast.error('Failed to submit application. Please try again.');
-      }
-    } finally {
-      setIsSubmitting(false);
-    }
+    calculateFee();
   };
 
-  const estimatedSubsidy = calculateEstimatedSubsidy();
-
   return (
-    <div className="max-w-4xl mx-auto px-4 py-8">
-      <div className="bg-white rounded-lg shadow-lg p-6">
-        <h1 className="text-3xl font-bold text-center text-purple-800 mb-8">
-          Waste to Energy Subsidy Application
-        </h1>
-
-        {/* Eligibility Requirements */}
-        <div className="bg-purple-50 border border-purple-200 rounded-lg p-4 mb-6">
-          <h2 className="text-lg font-semibold text-purple-800 mb-3">Eligibility Requirements</h2>
-          <ul className="text-purple-700 space-y-1 text-sm">
-            <li>• Minimum processing capacity: 5 tons/day</li>
-            <li>• Installation must be within last 3 years</li>
-            <li>• Technical specifications must be provided</li>
-            <li>• Legal clearances are mandatory</li>
-            <li>• Environmental impact assessment required</li>
-          </ul>
-        </div>
-
-        {/* Estimated Subsidy Calculator */}
-        <div className="bg-green-50 border border-green-200 rounded-lg p-4 mb-6">
-          <h2 className="text-lg font-semibold text-green-800 mb-3">Estimated Subsidy Calculator</h2>
-          <div className="grid grid-cols-2 gap-4 text-sm">
-            <div>
-              <p className="text-green-700">Base Subsidy: ₹{((parseFloat(formData.processing_capacity) || 0) * 40000).toLocaleString()}</p>
-              <p className="text-green-700">Technology Bonus: {formData.technology_type === 'Plasma Arc Gasification' ? '+60%' : formData.technology_type === 'Pyrolysis' ? '+50%' : formData.technology_type === 'Anaerobic Digestion' ? '+30%' : '0%'}</p>
-              <p className="text-green-700">Waste Type Bonus: {formData.waste_type === 'Biomedical Waste' ? '+40%' : formData.waste_type === 'Agricultural Waste' ? '+30%' : formData.waste_type === 'Municipal Solid Waste' ? '+20%' : '0%'}</p>
-            </div>
-            <div className="text-right">
-              <p className="text-lg font-bold text-green-800">Total Estimated Subsidy:</p>
-              <p className="text-2xl font-bold text-green-800">₹{estimatedSubsidy.toLocaleString()}</p>
-            </div>
+    <div className="min-h-screen bg-gradient-to-br from-purple-50 to-pink-100 py-8">
+      <div className="max-w-4xl mx-auto px-4">
+        {/* Header */}
+        <div className="text-center mb-8">
+          <div className="flex items-center justify-center mb-4">
+            <Recycle className="w-12 h-12 text-purple-600 mr-3" />
+            <h1 className="text-4xl font-bold text-gray-800">Waste to Energy Subsidy</h1>
           </div>
+          <p className="text-lg text-gray-600 max-w-2xl mx-auto">
+            Apply for Waste to Energy subsidy with simple dropdown selections. 
+            No complex validations - just select and submit!
+          </p>
         </div>
+
+        {/* Application Form */}
+        <div className="bg-white rounded-lg shadow-lg p-8">
+          <h2 className="text-2xl font-semibold text-gray-800 mb-6">Application Form</h2>
 
         <form onSubmit={handleSubmit} className="space-y-6">
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
             {/* Technology Type */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Technology Type *
+                Technology Type <span className="text-red-500">*</span>
               </label>
               <select
                 name="technology_type"
@@ -224,7 +205,9 @@ function WasteToEnergySubsidyForm() {
               >
                 <option value="">Select Technology Type</option>
                 {technologyTypes.map(type => (
-                  <option key={type} value={type}>{type}</option>
+                  <option key={type.value} value={type.value}>
+                    {type.label} (Bonus: {type.bonus})
+                  </option>
                 ))}
               </select>
             </div>
@@ -232,32 +215,34 @@ function WasteToEnergySubsidyForm() {
             {/* Processing Capacity */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Processing Capacity (tons/day) *
+                Processing Capacity (tons/day) <span className="text-red-500">*</span>
               </label>
-              <input
-                type="number"
+              <select
                 name="processing_capacity"
                 value={formData.processing_capacity}
                 onChange={handleInputChange}
-                min="5"
-                step="0.1"
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500"
-                placeholder="e.g., 10.0"
                 required
-              />
+              >
+                <option value="">Select Capacity Range</option>
+                {capacityRanges.map(range => (
+                  <option key={range.value} value={range.value}>
+                    {range.label} (Bonus: {range.bonus})
+                  </option>
+                ))}
+              </select>
             </div>
 
             {/* Installation Date */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Installation Date *
+                Installation Date <span className="text-red-500">*</span>
               </label>
               <input
                 type="date"
                 name="installation_date"
                 value={formData.installation_date}
                 onChange={handleInputChange}
-                max={new Date().toISOString().split('T')[0]}
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500"
                 required
               />
@@ -266,7 +251,7 @@ function WasteToEnergySubsidyForm() {
             {/* Waste Type */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Waste Type *
+                Waste Type <span className="text-red-500">*</span>
               </label>
               <select
                 name="waste_type"
@@ -277,7 +262,9 @@ function WasteToEnergySubsidyForm() {
               >
                 <option value="">Select Waste Type</option>
                 {wasteTypes.map(type => (
-                  <option key={type} value={type}>{type}</option>
+                  <option key={type.value} value={type.value}>
+                    {type.label} (Bonus: {type.bonus})
+                  </option>
                 ))}
               </select>
             </div>
@@ -285,7 +272,7 @@ function WasteToEnergySubsidyForm() {
             {/* Energy Output */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Energy Output Type *
+                Energy Output <span className="text-red-500">*</span>
               </label>
               <select
                 name="energy_output"
@@ -296,7 +283,9 @@ function WasteToEnergySubsidyForm() {
               >
                 <option value="">Select Energy Output</option>
                 {energyOutputs.map(type => (
-                  <option key={type} value={type}>{type}</option>
+                  <option key={type.value} value={type.value}>
+                    {type.label} (Bonus: {type.bonus})
+                  </option>
                 ))}
               </select>
             </div>
@@ -304,97 +293,53 @@ function WasteToEnergySubsidyForm() {
             {/* Estimated Cost */}
             <div>
               <label className="block text-sm font-medium text-gray-700 mb-2">
-                Estimated Cost (₹) *
+                Estimated Cost (₹) <span className="text-red-500">*</span>
               </label>
-              <input
-                type="number"
+              <select
                 name="estimated_cost"
                 value={formData.estimated_cost}
                 onChange={handleInputChange}
-                min="0"
-                step="1000"
                 className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500"
-                placeholder="e.g., 800000"
                 required
-              />
-            </div>
+              >
+                <option value="">Select Cost Range</option>
+                {costRanges.map(range => (
+                  <option key={range.value} value={range.value}>{range.label}</option>
+                ))}
+              </select>
           </div>
 
           {/* Purpose */}
           <div>
             <label className="block text-sm font-medium text-gray-700 mb-2">
-              Purpose of Installation *
+                Purpose of Installation <span className="text-red-500">*</span>
             </label>
-            <textarea
+              <select
               name="purpose"
               value={formData.purpose}
               onChange={handleInputChange}
-              rows="3"
               className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500"
-              placeholder="Describe the purpose and benefits of this waste to energy installation..."
               required
-            />
-          </div>
-
-          {/* Technical Specifications */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Technical Specifications *
-            </label>
-            <textarea
-              name="technical_specifications"
-              value={formData.technical_specifications}
-              onChange={handleInputChange}
-              rows="4"
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500"
-              placeholder="Provide detailed technical specifications including technology details, processing capacity, energy output, safety features, etc..."
-              required
-            />
-          </div>
-
-          {/* Environmental Impact */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Environmental Impact Assessment *
-            </label>
-            <textarea
-              name="environmental_impact"
-              value={formData.environmental_impact}
-              onChange={handleInputChange}
-              rows="3"
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500"
-              placeholder="Describe the environmental benefits and any potential impacts..."
-              required
-            />
-          </div>
-
-          {/* Legal Clearances */}
-          <div>
-            <label className="block text-sm font-medium text-gray-700 mb-2">
-              Legal Clearances & Permissions *
-            </label>
-            <textarea
-              name="legal_clearances"
-              value={formData.legal_clearances}
-              onChange={handleInputChange}
-              rows="3"
-              className="w-full px-3 py-2 border border-gray-300 rounded-md focus:outline-none focus:ring-2 focus:ring-purple-500"
-              placeholder="List all required legal clearances, permits, and approvals obtained..."
-              required
-            />
+              >
+                <option value="">Select Purpose</option>
+                {purposeOptions.map(option => (
+                  <option key={option.value} value={option.value}>{option.label}</option>
+                ))}
+              </select>
           </div>
 
           {/* Submit Button */}
-          <div className="flex justify-center">
+            <div className="pt-6">
             <button
               type="submit"
               disabled={isSubmitting}
-              className="bg-purple-600 text-white px-8 py-3 rounded-lg hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed text-lg font-semibold"
+                className="w-full bg-purple-600 text-white py-3 px-6 rounded-lg font-semibold hover:bg-purple-700 focus:ring-4 focus:ring-purple-200 transition-all duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {isSubmitting ? 'Submitting...' : 'Submit Application'}
             </button>
           </div>
         </form>
+        </div>
       </div>
     </div>
   );

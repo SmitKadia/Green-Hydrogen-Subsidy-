@@ -9,7 +9,8 @@ import {
   FileText, 
   CreditCard, 
   LogOut,
-  ChevronDown
+  ChevronDown,
+  Building2
 } from 'lucide-react';
 
 function Navbar() {
@@ -30,8 +31,10 @@ function Navbar() {
 
   const navItems = [
     { name: 'Dashboard', path: '/dashboard', icon: User },
-    { name: 'KYC', path: '/kyc', icon: Shield },
-    { name: 'Apply Subsidy', path: '/subsidy/apply', icon: FileText },
+    { name: 'Apply Subsidy', path: '/subsidy', icon: FileText },
+    { name: 'Certificates', path: '/certificates', icon: Shield },
+    { name: 'Government Panel', path: '/government', icon: Building2 },
+    ...(user?.role === 'government' ? [] : [])
   ];
 
   // Add admin-specific nav items
@@ -42,7 +45,7 @@ function Navbar() {
 
 
   return (
-    <nav className="bg-white shadow-medium fixed w-full top-0 z-50">
+    <nav className="bg-white shadow-medium w-full z-50">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
         <div className="flex justify-between h-16">
           {/* Logo and main nav */}

@@ -31,6 +31,12 @@ ENV/
 env.bak/
 venv.bak/
 
+# Environment Variables
+.env.local
+.env.development.local
+.env.test.local
+.env.production.local
+
 # IDE
 .vscode/
 .idea/
@@ -48,12 +54,10 @@ ehthumbs.db
 Thumbs.db
 
 # Logs
-logs
-*.log
 npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
-lerna-debug.log*
+*.log
 
 # Runtime data
 pids
@@ -92,13 +96,6 @@ jspm_packages/
 # Yarn Integrity file
 .yarn-integrity
 
-# dotenv environment variables file
-.env.test
-.env.local
-.env.development.local
-.env.test.local
-.env.production.local
-
 # parcel-bundler cache (https://parceljs.org/)
 .cache
 .parcel-cache
@@ -122,22 +119,21 @@ public
 tmp/
 temp/
 
-# MongoDB
+# Database
 *.db
 *.sqlite
+*.sqlite3
 
 # Flask
 instance/
 .webassets-cache
 
-# Scrapy stuff:
-.scrapy
-
-# Sphinx documentation
-docs/_build/
-
-# PyBuilder
-target/
+# Python
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.so
 
 # Jupyter Notebook
 .ipynb_checkpoints
@@ -145,20 +141,18 @@ target/
 # pyenv
 .python-version
 
-# celery beat schedule file
+# pipenv
+Pipfile.lock
+
+# PEP 582
+__pypackages__/
+
+# Celery
 celerybeat-schedule
+celerybeat.pid
 
 # SageMath parsed files
 *.sage.py
-
-# Environments
-.env
-.venv
-env/
-venv/
-ENV/
-env.bak/
-venv.bak/
 
 # Spyder project settings
 .spyderproject
@@ -178,15 +172,20 @@ dmypy.json
 # Pyre type checker
 .pyre/
 
-# pytype static type analyzer
-.pytype/
-
-# Cython debug symbols
-cython_debug/
-
-# Frontend build
+# React build
 frontend/build/
 frontend/dist/
 
-# Backend uploads
-backend/uploads/
+# Python virtual environment
+.venv/
+venv/
+env/
+ENV/
+
+# Local configuration
+config.py
+local_settings.py
+
+# API keys and secrets
+secrets.json
+api_keys.json
